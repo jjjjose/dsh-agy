@@ -151,19 +151,71 @@ export function cleanContents(value: unknown, claude: boolean): unknown {
   return contents
 }
 
+function finiteDelay(value: number): number | undefined {
+  return Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function durationMs(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined
+  const match = /^(?:(\d*\.?\d+)h)?(?:(\d*\.?\d+)m)?(?:(\d*\.?\d+)s)?(?:(\d*\.?\d+)ms)?$/.exec(value.trim())
+  if (!match) return undefined
+  return finiteDelay(Number(match[1] ?? 0) * 3600000 + Number(match[2] ?? 0) * 60000
+    + Number(match[3] ?? 0) * 1000 + Number(match[4] ?? 0))
+}
+
+function resetDelayMs(value: unknown, now: number): number | undefined {
+  const text = typeof value === 'string' ? value.trim() : value
+  let timestamp: number
+  if (typeof text === 'number' || (typeof text === 'string' && /^\d+(?:\.\d+)?$/.test(text))) {
+    const epoch = Number(text)
+    if (epoch < 0) return undefined
+    timestamp = epoch < 1e11 ? epoch * 1000 : epoch
+  } else if (typeof text === 'string' && /^\d{4}-\d\d-\d\dT/i.test(text)) {
+    timestamp = Date.parse(text)
+  } else return undefined
+  return finiteDelay(Math.max(0, timestamp - now))
+}
+
+function headerDelayMs(headers: Headers, now: number): number | undefined {
+  const milliseconds = headers.get('retry-after-ms')?.trim() ?? ''
+  if (/^\d*\.?\d+$/.test(milliseconds)) {
+    const delay = finiteDelay(Number(milliseconds))
+    if (delay !== undefined) return delay
+  }
+  const retry = headers.get('retry-after')?.trim() ?? ''
+  if (/^\d*\.?\d+$/.test(retry)) return finiteDelay(Number(retry) * 1000)
+  // Date.parse also accepts non-HTTP inputs such as "-1" as calendar dates.
+  const httpDate = /^(?:[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]+, \d{2}-[A-Za-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/i
+  if (!httpDate.test(retry)) return undefined
+  return finiteDelay(Math.max(0, Date.parse(retry.includes(',') ? retry : `${retry} GMT`) - now))
+}
+
 /** Read error bodies before retrying so connections can be reused. */
 export async function responseFailure(response: Response): Promise<{ message: string; rateLimited: boolean; delay?: number }> {
   const text = await response.text()
   let body: unknown
-  try { body = JSON.parse(text) } catch { body = undefined }
+  const now = Date.now()
+  let retryInfoDelay: number | undefined
+  let retryDelay: number | undefined
+  let quotaDelay: number | undefined
+  let quotaTimestampDelay: number | undefined
+  try {
+    body = JSON.parse(text, (key, value) => {
+      if (value?.['@type'] === 'type.googleapis.com/google.rpc.RetryInfo') {
+        retryInfoDelay ??= durationMs(value.retryDelay)
+      }
+      if (key === 'retryDelay') retryDelay ??= durationMs(value)
+      if (key === 'metadata' && value && typeof value === 'object') {
+        quotaDelay ??= durationMs(value.quotaResetDelay)
+        quotaTimestampDelay ??= resetDelayMs(value.quotaResetTimeStamp, now)
+      }
+      return value
+    })
+  } catch { body = undefined }
   const serialized = JSON.stringify(body ?? text)
   const rateLimited = response.status === 429 || (response.status === 403 && /RESOURCE_EXHAUSTED|RATE_LIMIT_EXCEEDED|QUOTA_EXCEEDED/i.test(serialized))
-  const retry = response.headers.get('retry-after')
-  const retryMs = response.headers.get('retry-after-ms')
-  let delay = retryMs !== null && Number.isFinite(Number(retryMs)) ? Number(retryMs) : retry === null ? undefined : /^\d+(\.\d+)?$/.test(retry) ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now())
-  const duration = /"retryDelay"\s*:\s*"([\d.]+)s"/.exec(serialized)
-  if (delay === undefined && duration) delay = Number(duration[1]) * 1000
-  return { message: `HTTP ${response.status}: ${text.slice(0, 1000)}`, rateLimited, ...(delay !== undefined && Number.isFinite(delay) ? { delay } : {}) }
+  const delay = headerDelayMs(response.headers, now) ?? retryInfoDelay ?? retryDelay ?? quotaDelay ?? quotaTimestampDelay
+  return { message: `HTTP ${response.status}: ${text.slice(0, 1000)}`, rateLimited, ...(delay !== undefined ? { delay } : {}) }
 }
 
 /** SSE framing handles split CRLF, multiline data, EOF and protocol termination. */

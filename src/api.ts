@@ -42,7 +42,7 @@ export interface AuthProvider {
   acquireRequest?(model: Model<AntiGravityApi>, options: StreamOptions): Promise<{ auth: RequestAuth; release: () => void; signal: AbortSignal }>
   /** Next distinct auth after `accountId` was rate-limited, if any. */
   afterRateLimit(accountId: string, model?: Model<AntiGravityApi>, options?: StreamOptions): Promise<RequestAuth | undefined>
-  reportRateLimit(accountId: string, delay?: number): void
+  reportRateLimit(accountId: string, delay?: number): string | void
   reportSuccess(accountId: string): void
   reportError?(accountId: string): void
   reportDiagnostic?(diagnostic: { model: string; finishReason?: string; kind: string; toolCount?: number }): void
@@ -260,11 +260,12 @@ async function openResponse(
         return { response, auth: current }
       }
       const failure = await responseFailure(response)
+      let retryWindow: string | void = undefined
       if (current.accountId && failure.rateLimited) {
-        provider.reportRateLimit(current.accountId, failure.delay)
+        retryWindow = provider.reportRateLimit(current.accountId, failure.delay)
         sending('') // Quota is availability, not account health.
       }
-      throw new Error(`Antigravity inference failed${failure.rateLimited ? ' (rate limit)' : ''} with ${failure.message}`)
+      throw new Error(`Antigravity inference failed${failure.rateLimited ? ' (rate limit)' : ''}${retryWindow ? `; retry at ${retryWindow}` : ''} with ${failure.message}`)
     }
   }
   throw new Error('Antigravity inference failed after exhausting retries')

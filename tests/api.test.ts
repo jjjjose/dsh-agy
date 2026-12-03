@@ -15,9 +15,11 @@ afterEach(() => vi.unstubAllGlobals())
 describe('parseRequestAuth', () => {
   it('does not penalize a final 429 as a second general account failure', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 429, headers: { 'retry-after': '1' } })))
-    const auth = { afterRateLimit: vi.fn().mockResolvedValue(undefined), reportRateLimit: vi.fn(), reportSuccess: vi.fn(), reportError: vi.fn() }
+    const window = '2030-01-01T00:00:00.000Z (reported by Google)'
+    const auth = { afterRateLimit: vi.fn().mockResolvedValue(undefined), reportRateLimit: vi.fn().mockReturnValue(window), reportSuccess: vi.fn(), reportError: vi.fn() }
     const message = await streamAntiGravity(model, { messages: [] }, { apiKey: JSON.stringify({ token: 't', projectId: 'p', accountId: 'a' }) }, auth).result()
     expect(message.stopReason).toBe('error')
+    expect(message.errorMessage).toContain(`retry at ${window}`)
     expect(auth.reportRateLimit).toHaveBeenCalledOnce()
     expect(auth.reportError).not.toHaveBeenCalled()
   })

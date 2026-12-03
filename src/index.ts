@@ -162,7 +162,7 @@ export function apply(ctx: DshContext, rawConfig: Config): void {
   const reportRateLimit = manager.reportRateLimit.bind(manager)
   manager.reportRateLimit = (accountId, ...args) => {
     stats.record(accountId, 'rateLimits')
-    reportRateLimit(accountId, ...args)
+    return reportRateLimit(accountId, ...args)
   }
   const reportError = manager.reportError.bind(manager)
   manager.reportError = (accountId) => {

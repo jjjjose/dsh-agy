@@ -24,6 +24,12 @@ import { RequestGate, waitForRequest } from './request-gate.ts'
 const RATE_LIMIT_WINDOW_MS = 30 * 60_000
 const COOLDOWN_MS = 60_000
 
+function retryWindowLabel(account: Account, until: number): string {
+  const source = until === account.rateLimitedUntil?.all ? account.rateLimitSource : undefined
+  const label = source === 'google' ? 'reported by Google' : source === 'fallback' ? 'estimated by plugin' : 'source unknown'
+  return `${new Date(until).toISOString()} (${label})`
+}
+
 interface LoginAttempt {
   id: LoginId
   controller: AbortController
@@ -306,9 +312,15 @@ export class AccountManager {
       await delay(250, undefined, { signal })
       return this.resolveAuth(excludeIds, signal, true)
     }
-    if (chosenId === undefined) throw new Error(pool.some((a) => isRateLimited(a))
-      ? 'No usable Antigravity account is available: rate limit retry window is still active.'
-      : 'No usable Antigravity account is available right now.')
+    if (chosenId === undefined) {
+      const blocked = pool.filter((a) => a.enabled && isRateLimited(a)).map((account) => ({
+        account, until: Math.max(...Object.values(account.rateLimitedUntil!)),
+      })).sort((a, b) => a.until - b.until)[0]
+      if (blocked && Number.isFinite(new Date(blocked.until).getTime())) {
+        throw new Error(`No usable Antigravity account is available: earliest rate limit window ends at ${retryWindowLabel(blocked.account, blocked.until)}.`)
+      }
+      throw new Error('No usable Antigravity account is available right now.')
+    }
     const account = this.accounts.find((a) => a.id === chosenId)
     if (!account) throw new Error('Antigravity account selection failed.')
 
@@ -375,12 +387,19 @@ export class AccountManager {
 
   // ---- AuthProvider (rotation hooks used by api.ts) ----------------------
 
-  reportRateLimit(accountId: string, delayMs?: number): void {
+  reportRateLimit(accountId: string, delayMs?: number): string | undefined {
     const account = this.accounts.find((a) => a.id === accountId)
     if (account) {
-      const delay = delayMs !== undefined && Number.isFinite(delayMs) && delayMs >= 0 ? Math.min(delayMs, 86_400_000) : RATE_LIMIT_WINDOW_MS
-      account.rateLimitedUntil = { ...(account.rateLimitedUntil ?? {}), all: Math.max(account.rateLimitedUntil?.all ?? 0, Date.now() + delay) }
+      const now = Date.now()
+      const supplied = delayMs !== undefined && delayMs >= 0 && Number.isFinite(new Date(now + delayMs).getTime())
+      const until = now + (supplied ? delayMs : RATE_LIMIT_WINDOW_MS)
+      if (until > (account.rateLimitedUntil?.all ?? 0)) {
+        account.rateLimitedUntil = { ...account.rateLimitedUntil, all: until }
+        account.rateLimitSource = supplied ? 'google' : 'fallback'
+      }
       void this.persist().catch(() => { /* Best effort; subsequent operations persist this state. */ })
+      const effective = Math.max(...Object.values(account.rateLimitedUntil ?? {}))
+      if (Number.isFinite(new Date(effective).getTime())) return retryWindowLabel(account, effective)
     }
     // Quota exhaustion is availability, not account health. Concurrent 429s
     // must not extend an otherwise expired Retry-After through health scoring.
@@ -453,6 +472,7 @@ export class AccountManager {
       existing.enabled = true
       this.health.reset(existing.id)
       delete existing.rateLimitedUntil
+      delete existing.rateLimitSource
       delete existing.coolingDownUntil
       this.activeId = existing.id
     } else {

@@ -52,6 +52,16 @@ describe('sanitizeAccount', () => {
 })
 
 describe('loadPool / savePool / clearPool', () => {
+  it('preserves the origin of a persisted retry deadline without guessing for older accounts', async () => {
+    const limits = { all: Date.now() + 60_000 }
+    await savePool({ version: 1, accounts: [
+      { ...sampleAccount('new'), rateLimitedUntil: limits, rateLimitSource: 'google' },
+      { ...sampleAccount('legacy'), rateLimitedUntil: limits },
+    ] })
+    const { accounts } = await loadPool()
+    expect(accounts[0]?.rateLimitSource).toBe('google')
+    expect(accounts[1]?.rateLimitSource).toBeUndefined()
+  })
   it('snapshots queued writes before caller mutation', async () => {
     const storage = { version: 1 as const, accounts: [sampleAccount('snapshot')] }
     const pending = savePool(storage)

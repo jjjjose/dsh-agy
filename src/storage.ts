@@ -76,6 +76,7 @@ export function sanitizeAccount(value: unknown): Account | undefined {
     ...num(value.accessExpires) === undefined ? {} : { accessExpires: num(value.accessExpires) },
     ...fingerprint === undefined ? {} : { fingerprint },
     ...rateLimitedUntil === undefined ? {} : { rateLimitedUntil },
+    ...value.rateLimitSource === 'google' || value.rateLimitSource === 'fallback' ? { rateLimitSource: value.rateLimitSource } : {},
     ...num(value.coolingDownUntil) === undefined ? {} : { coolingDownUntil: num(value.coolingDownUntil) },
     enabled: value.enabled !== false,
   }

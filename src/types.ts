@@ -63,6 +63,7 @@ export interface Account {
   fingerprint?: Fingerprint
   /** Epoch ms until which this account is considered rate-limited, per family. */
   rateLimitedUntil?: Record<string, number>
+  rateLimitSource?: 'google' | 'fallback'
   /** Epoch ms until which this account cools down after auth/network errors. */
   coolingDownUntil?: number
   enabled: boolean

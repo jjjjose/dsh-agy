@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.6 — 2026-12-03
+
+- El plugin reconoce `quotaResetDelay` y `quotaResetTimeStamp` en los errores de cuota de Google. Cuando la cuenta sigue en pausa, muestra la hora de reintento en UTC y distingue los plazos de Google del respaldo local de 30 minutos. Las pausas anteriores sin procedencia conservan su vencimiento.
+
 ## 0.2.5 — 2026-12-03
 
 - Corregida la carga del plugin en DSH Desktop con `pi-ai` 1.7.0: el transporte interpreta el motivo de finalización sin importar `mapStopReasonString`, que esa versión ya no exporta.

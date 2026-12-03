@@ -115,4 +115,41 @@ describe('Antigravity transport', () => {
     expect(await responseFailure(response)).toMatchObject({ rateLimited: true, delay: 2000 })
     expect(response.bodyUsed).toBe(true)
   })
+
+  it.each([
+    ['invalid', 'Mon, 01 Jan 2001 00:00:00 GMT', 0],
+    ['0', '1', 0],
+    ['250', '1', 250],
+    ['invalid', '1.5', 1500],
+    ['', 'invalid', 3250],
+    ['-1', '-2', 3250],
+  ] as const)('resolves retry-after-ms=%j and retry-after=%j in priority order', async (ms, seconds, expected) => {
+    const details = [
+      { metadata: { quotaResetDelay: '10s' } },
+      { retryDelay: '9s' },
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '3.25s' },
+    ]
+    const headers = { 'retry-after-ms': ms, 'retry-after': seconds }
+    const response = new Response(JSON.stringify({ error: { details } }), { status: 429, headers })
+    expect((await responseFailure(response)).delay).toBe(expected)
+  })
+
+  it.each([
+    [{ quotaResetDelay: '1h2m3.5s4ms' }, 3723504],
+    [{ quotaResetDelay: '12ms' }, 12],
+    [{ quotaResetDelay: '2s garbage', quotaResetTimeStamp: '2025-01-01T00:00:05Z' }, 5000],
+    [{ quotaResetTimeStamp: 1735689605 }, 5000],
+    [{ quotaResetTimeStamp: '1735689605123' }, 5123],
+    [{ quotaResetTimeStamp: '2024-12-31T23:59:59Z' }, 0],
+    [{ quotaResetDelay: '-4s', quotaResetTimeStamp: 'invalid' }, undefined],
+  ] as const)('reads quota metadata %j', async (metadata, expected) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2025-01-01T00:00:00Z'))
+    try {
+      const details = [{ retryDelay: 'invalid' }, { metadata }]
+      const response = new Response(JSON.stringify({ error: { details } }), { status: 429 })
+      expect((await responseFailure(response)).delay).toBe(expected)
+    } finally {
+      clock.mockRestore()
+    }
+  })
 })

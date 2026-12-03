@@ -135,6 +135,16 @@ describe('AccountManager concurrency and eligibility', () => {
     expect((await instance.list())[0]?.enabled).toBe(false)
   })
 
+  it('reports the earliest enabled account deadline without inventing a source for legacy windows', async () => {
+    const future = Date.now() + 120_000
+    mocks.load.mockResolvedValue({ accounts: [
+      { ...account(), id: 'disabled', enabled: false, rateLimitedUntil: { all: future - 60_000 } },
+      { ...account(), id: 'later', rateLimitedUntil: { all: future + 60_000 }, rateLimitSource: 'fallback' },
+      { ...account(), rateLimitedUntil: { all: future } },
+    ] })
+    await expect(manager().instance.resolveAuth()).rejects.toThrow(`${new Date(future).toISOString()} (source unknown)`)
+  })
+
   it('accepts a short rate-limit delay and never shortens an existing limit', async () => {
     const { instance } = manager()
     await instance.init()
@@ -143,6 +153,19 @@ describe('AccountManager concurrency and eligibility', () => {
     instance.reportRateLimit('test-account', 0)
     expect(mocks.save.mock.calls.at(-1)![0].accounts[0].rateLimitedUntil.all).toBe(first)
     await expect(instance.resolveAuth()).rejects.toThrow('No usable')
+  })
+
+  it.each([
+    [undefined, 30 * 60_000, 'estimated by plugin'],
+    [172_800_000, 172_800_000, 'reported by Google'],
+  ] as const)('explains the effective retry window for hint %s', async (hint, expected, label) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
+    try {
+      const { instance } = manager()
+      await instance.init()
+      instance.reportRateLimit('test-account', hint)
+      await expect(instance.resolveAuth()).rejects.toThrow(`${new Date(Date.now() + expected).toISOString()} (${label})`)
+    } finally { clock.mockRestore() }
   })
 
   it('aborts in-flight refresh when disposed', async () => {
