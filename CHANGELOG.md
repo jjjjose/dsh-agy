@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.2.4 — 2026-12-03
+
+### Cambiado
+
+- Uso de cabecera `User-Agent` moderna de Antigravity CLI (`antigravity/cli/<versión>`, por defecto `1.5.22` o la versión local de `agy` si es superior) en descubrimiento de catálogo, inferencia y consulta de cuota, filtrando colisiones sin distinción de mayúsculas en `user-agent`.
+- Límite de contexto de respaldo por defecto elevado a `1 000 000` cuando el catálogo o caché no anuncian `contextWindow` / `maxTokens`.
+
+### Añadido
+
+- Descubrimiento y agrupación de modelos actuales (como `Gemini 4 Hydrogen` y `Gemini 4 Hydrogen Sonar`) mediante `groupedModels`, filtrado de entradas `disabled` y rutas `*-tiered-*` sin ocultar modelos independientes (`gemini-3.5-flash-lite`), y exposición de esfuerzos (`low`, `medium`, `high`) para modelos Gemini con `supportsThinking` y `thinkingLevel` numérico.
+
 ## 0.2.3 — 2026-10-14
 
 ### Añadido
