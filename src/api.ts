@@ -22,7 +22,7 @@ import type {
   ThinkingContent,
   ToolCall,
 } from '@earendil-works/pi-ai'
-import { convertMessages, isThinkingPart, mapStopReasonString, retainThoughtSignature } from '@earendil-works/pi-ai/api/google-shared'
+import { convertMessages, isThinkingPart, retainThoughtSignature } from '@earendil-works/pi-ai/api/google-shared'
 import { ENDPOINTS, antiGravityCliHeaders, resolveAgyCliVersion } from './constants.ts'
 import type { AntiGravityApi } from './models.ts'
 import { cleanContents, cleanSchema, readSse, responseFailure, SchemaConversionError } from './transport-transform.ts'
@@ -408,7 +408,8 @@ export function streamAntiGravity(
         if (candidate?.finishReason !== undefined) {
           finishReason = candidate.finishReason
           log(provider, { requestId, model: model.id, event: 'generation-finish', finishReason })
-          output.stopReason = mapStopReasonString(candidate.finishReason)
+          // These are raw Cloud Code Assist values, not Google SDK enums.
+          output.stopReason = finishReason === 'STOP' ? 'stop' : finishReason === 'MAX_TOKENS' ? 'length' : 'error'
           if (output.stopReason === 'error') {
             stage = 'generation'
             provider.reportDiagnostic?.({ model: model.id, finishReason, kind: 'generation-finish-error', toolCount })

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.5 — 2026-12-03
+
+- Corregida la carga del plugin en DSH Desktop con `pi-ai` 1.7.0: el transporte interpreta el motivo de finalización sin importar `mapStopReasonString`, que esa versión ya no exporta.
+
 ## 0.2.4 — 2026-12-03
 
 ### Cambiado
