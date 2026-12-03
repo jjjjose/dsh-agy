@@ -3,7 +3,7 @@
  * usage and format a compact markdown table across all accounts.
  */
 
-import { ENDPOINTS, antiGravityHeaders } from './constants.ts'
+import { ENDPOINTS, antiGravityCliHeaders, resolveAgyCliVersion } from './constants.ts'
 import type { Account, AccountQuotaResult, QuotaBucket } from './types.ts'
 import { responseFailure } from './transport-transform.ts'
 
@@ -34,11 +34,12 @@ export function formatDuration(ms: number): string {
 /** Fetch the dual-window quota summary for one access token. */
 async function fetchSummary(access: string, projectId: string, signal?: AbortSignal): Promise<SummaryResponse> {
   let lastError = ''
+  const cliVersion = await resolveAgyCliVersion()
   for (const endpoint of ENDPOINTS) {
     try {
       const response = await fetch(`${endpoint}/v1internal:retrieveUserQuotaSummary`, {
         method: 'POST',
-        headers: antiGravityHeaders(access),
+        headers: antiGravityCliHeaders(access, cliVersion),
         body: JSON.stringify({ project: projectId }),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]) : AbortSignal.timeout(FETCH_TIMEOUT_MS),
       })
@@ -62,8 +63,9 @@ export async function fetchAccountQuota(account: Account, access: string, signal
       summary = await fetchSummary(access, account.projectId, signal)
     } catch {
       signal?.throwIfAborted()
+      const cliVersion = await resolveAgyCliVersion()
       const response = await fetch(`${ENDPOINTS[0]}/v1internal:fetchAvailableModels`, {
-        method: 'POST', headers: antiGravityHeaders(access), body: JSON.stringify({ project: account.projectId }),
+        method: 'POST', headers: antiGravityCliHeaders(access, cliVersion), body: JSON.stringify({ project: account.projectId }),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]) : AbortSignal.timeout(FETCH_TIMEOUT_MS),
       })
       if (!response.ok) throw new Error((await responseFailure(response)).message)

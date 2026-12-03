@@ -149,4 +149,73 @@ describe('dynamic model grouping and effort routing', () => {
     expect(selectModelRoute(model, 'high').id).toBe('gemini-3.1-pro-high')
     expect(withLegacyAliases([model]).find((item) => item.id === 'gemini-pro-agent')).toBeDefined()
   })
+
+  it('parses CLI-era Gemini 4 models, variants, groupedModels, tiered routes, and disabled entries', () => {
+    const parsed = parseModelCatalog({
+      tieredModelIds: {
+        flashLite: ['gemini-3.5-flash-lite'],
+        flash: ['gemini-4-hydrogen-tiered-high', 'gemini-3.8-flash-tiered'],
+        pro: ['gemini-4-hydrogen-tiered-xhigh'],
+      },
+      groupedModels: {
+        'gemini-4-hydrogen': {
+          displayName: 'Gemini 4 Hydrogen',
+          supportedThinkingLevels: [
+            { thinkingSuffix: 'low', thinkingDisplayName: 'Low' },
+            { thinkingSuffix: 'medium', thinkingDisplayName: 'Medium' },
+            { thinkingSuffix: 'high', thinkingDisplayName: 'High' },
+            { thinkingSuffix: 'xhigh', thinkingDisplayName: 'Extra High' },
+          ],
+        },
+      },
+      models: {
+        'gemini-4-hydrogen-low': { displayName: 'Gemini 4 Hydrogen (Low)', supportsThinking: true, thinkingLevel: 1, maxTokens: 1048576, maxOutputTokens: 262144 },
+        'gemini-4-hydrogen-medium': { displayName: 'Gemini 4 Hydrogen (Medium)', supportsThinking: true, thinkingLevel: 2, maxTokens: 1048576, maxOutputTokens: 262144 },
+        'gemini-4-hydrogen-high': { displayName: 'Gemini 4 Hydrogen (High)', supportsThinking: true, thinkingLevel: 3, maxTokens: 1048576, maxOutputTokens: 262144 },
+        'gemini-4-hydrogen-xhigh': { displayName: 'Gemini 4 Hydrogen (XHigh)', supportsThinking: true, thinkingLevel: 100, maxTokens: 1048576, maxOutputTokens: 262144 },
+        'gemini-4-hydrogen-sonar': { supportsThinking: true, thinkingLevel: 1, maxTokens: 1048576, maxOutputTokens: 65536 },
+        'gemini-4-hydrogen-tiered-high': { displayName: 'Gemini 4 Hydrogen (High)', maxTokens: 1048576, maxOutputTokens: 262144 },
+        'gemini-4-hydrogen-tiered-xhigh': { displayName: 'Gemini 4 Hydrogen (XHigh)', maxTokens: 1048576, maxOutputTokens: 262144 },
+        'gemini-4-carbon-disabled': { displayName: 'Gemini 4 Carbon', disabled: true, maxTokens: 1048576, maxOutputTokens: 262144 },
+        'claude-opus-5-5-disabled': { displayName: 'Claude Opus 5.5', disabled: true, maxTokens: 1000000, maxOutputTokens: 128000 },
+        'gemini-3.5-flash-lite': { displayName: 'Gemini 3.5 Flash Lite', supportsThinking: true, thinkingLevel: 1, maxTokens: 1048576, maxOutputTokens: 65535 },
+        'gemini-3-flash': { displayName: 'Gemini 3 Flash', supportsThinking: true, thinkingLevel: 3, maxTokens: 1048576, maxOutputTokens: 65536 },
+      },
+    })
+    expect(parsed.models.map((item) => item.id)).toEqual(['gemini-4-hydrogen-sonar', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3-flash'])
+    const hydrogen = parsed.models.find((item) => item.id === 'gemini-4-hydrogen')!
+    expect(hydrogen.name).toBe('Gemini 4 Hydrogen')
+    expect(hydrogen.reasoning).toBe(true)
+    expect(hydrogen.thinkingLevelMap).toEqual({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: null })
+    expect(selectModelRoute(hydrogen, 'xhigh')).toMatchObject({ id: 'gemini-4-hydrogen-xhigh', thinking: { includeThoughts: true, thinkingLevel: 'xhigh' } })
+
+    const flash3 = parsed.models.find((item) => item.id === 'gemini-3-flash')!
+    expect(flash3.reasoning).toBe(true)
+    expect(flash3.thinkingLevelMap).toEqual({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: null, max: null })
+    expect(selectModelRoute(flash3, 'high')).toMatchObject({ id: 'gemini-3-flash', thinking: { includeThoughts: true, thinkingLevel: 'high' } })
+
+    const sonar = parsed.models.find((item) => item.id === 'gemini-4-hydrogen-sonar')!
+    expect(sonar.name).toBe('Gemini 4 Hydrogen Sonar')
+    expect(sonar.reasoning).toBe(true)
+    expect(parsed.ignored).toEqual(expect.arrayContaining([
+      { id: 'claude-opus-5-5-disabled', reason: 'disabled' },
+      { id: 'gemini-4-carbon-disabled', reason: 'disabled' },
+      { id: 'gemini-4-hydrogen-tiered-high', reason: 'tiered' },
+      { id: 'gemini-4-hydrogen-tiered-xhigh', reason: 'tiered' },
+    ]))
+  })
+
+  it('defaults omitted contextWindow to 1_000_000 fallback while announced limits still override it', () => {
+    const omitted = parseAvailableModels({ models: { 'gemini-4-hydrogen-high': {} } })[0]!
+    expect(omitted.contextWindow).toBe(1_000_000)
+    expect(selectModelRoute(omitted, 'high').capabilities?.contextWindow).toEqual({ value: 1_000_000, source: 'fallback' })
+
+    const announcedMaxTokens = parseAvailableModels({ models: { 'gemini-4-hydrogen-high': { maxTokens: 1048576 } } })[0]!
+    expect(announcedMaxTokens.contextWindow).toBe(1048576)
+    expect(selectModelRoute(announcedMaxTokens, 'high').capabilities?.contextWindow).toMatchObject({ value: 1048576, source: 'google' })
+
+    const announcedContextWindow = parseAvailableModels({ models: { 'gemini-4-hydrogen-high': { contextWindow: 500000 } } })[0]!
+    expect(announcedContextWindow.contextWindow).toBe(500000)
+    expect(selectModelRoute(announcedContextWindow, 'high').capabilities?.contextWindow).toMatchObject({ value: 500000, source: 'google' })
+  })
 })

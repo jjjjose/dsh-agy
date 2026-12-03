@@ -187,7 +187,7 @@ describe('account-scoped dynamic catalog', () => {
     expect(route).toMatchObject({ contextWindow: 1048576, maxTokens: 65536 })
     now += 24 * 60 * 60_000
     await catalog.get(authA, true)
-    expect(catalog.status().models[0]?.contextWindow).toEqual({ value: 32768, source: 'fallback' })
+    expect(catalog.status().models[0]?.contextWindow).toEqual({ value: 1000000, source: 'fallback' })
   })
 
   it('invalidates cache v1 rather than advertising its synthesized 32k limits', async () => {
@@ -210,9 +210,27 @@ describe('account-scoped dynamic catalog', () => {
     catalogs.push(fresh)
     await fresh.activate(authA)
     expect(fresh.status().models[0]?.contextWindow).toEqual({ value: 1048576, source: 'cache', verifiedAt: 1000 })
-    expect((await fresh.resolve(authA, 'gemini-3.8-flash', 'low')).contextWindow).toBe(32768)
+    expect((await fresh.resolve(authA, 'gemini-3.8-flash', 'low')).contextWindow).toBe(1000000)
     expect((await fresh.resolve(authA, 'gemini-3.8-flash', 'high')).contextWindow).toBe(1048576)
     expect(fresh.status().models[0]?.variants.find((variant) => variant.effort === 'low')?.capabilities.contextWindow.source).toBe('fallback')
+  })
+
+  it('round-trips Gemini 4 xhigh routes and numeric-thinkingLevel Gemini efforts through v2 disk cache', async () => {
+    const data = parseModelCatalog({ models: {
+      'gemini-4-hydrogen-low': { maxTokens: 1048576, maxOutputTokens: 262144 },
+      'gemini-4-hydrogen-xhigh': { maxTokens: 1048576, maxOutputTokens: 262144 },
+      'gemini-3-flash': { supportsThinking: true, thinkingLevel: 3, maxTokens: 1048576, maxOutputTokens: 65536 },
+    } })
+    const { catalog, directory } = await setup({ discover: async () => data, now: () => 1000 })
+    await catalog.get(authA)
+    const fresh = new ModelCatalog({ directory, now: () => 1001 })
+    catalogs.push(fresh)
+    await fresh.activate(authA)
+    const hydrogen = await fresh.resolve(authA, 'gemini-4-hydrogen', 'xhigh')
+    expect(selectModelRoute(hydrogen).id).toBe('gemini-4-hydrogen-xhigh')
+    expect(hydrogen.thinkingLevelMap?.xhigh).toBe('xhigh')
+    const flash = await fresh.resolve(authA, 'gemini-3-flash', 'high')
+    expect(selectModelRoute(flash)).toMatchObject({ id: 'gemini-3-flash', thinking: { includeThoughts: true, thinkingLevel: 'high' } })
   })
 
   it('cancels one caller without aborting a shared refresh, and disposal aborts discovery', async () => {

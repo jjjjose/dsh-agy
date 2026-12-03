@@ -4,7 +4,7 @@
  */
 
 import type { Model, ModelThinkingLevel as ThinkingLevel } from '@earendil-works/pi-ai'
-import { ENDPOINTS, antiGravityHeaders } from './constants.ts'
+import { ENDPOINTS, antiGravityCliHeaders, resolveAgyCliVersion } from './constants.ts'
 import { resolveWireModel, responseFailure } from './transport-transform.ts'
 
 /** pi-ai API identity owned by this provider. */
@@ -13,6 +13,7 @@ export type AntiGravityApi = 'google-antigravity'
 export const PROVIDER = 'google-antigravity'
 
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+const DEFAULT_CONTEXT_WINDOW = 1_000_000
 type Family = 'gemini' | 'claude' | 'gpt'
 function descriptor(id: string, name: string): Model<AntiGravityApi> {
   return {
@@ -33,7 +34,7 @@ function descriptor(id: string, name: string): Model<AntiGravityApi> {
     },
     input: ['text'],
     cost: NO_COST,
-    contextWindow: 32768,
+    contextWindow: DEFAULT_CONTEXT_WINDOW,
     maxTokens: 8192,
   }
 }
@@ -98,7 +99,7 @@ function capabilities(entry: Record<string, unknown>, source: 'google' | 'cache'
     return value === undefined ? { value: fallback, source: 'fallback' } : { value, source: 'google', verifiedAt: now }
   }
   return {
-    contextWindow: limit('contextWindow', positive(entry.contextWindow) ?? positive(entry.maxInputTokens) ?? positive(entry.inputTokenLimit) ?? positive(entry.maxTokens), 32768),
+    contextWindow: limit('contextWindow', positive(entry.contextWindow) ?? positive(entry.maxInputTokens) ?? positive(entry.inputTokenLimit) ?? positive(entry.maxTokens), DEFAULT_CONTEXT_WINDOW),
     maxOutputTokens: limit('maxOutputTokens', positive(entry.maxOutputTokens) ?? positive(entry.outputTokenLimit), 8192),
     ...typeof entry.supportsImages === 'boolean' ? { supportsImages: entry.supportsImages } : {},
     ...typeof entry.supportsVideo === 'boolean' ? { supportsVideo: entry.supportsVideo } : {},
@@ -111,7 +112,7 @@ export function modelLimits(model: DynamicModel): { contextWindow: CapabilityLim
     const known = routes.map((route) => route?.capabilities?.[field]).filter((value): value is CapabilityLimit => !!value && value.source !== 'fallback')
     return known.sort((a, b) => a.value - b.value)[0] ?? { value: fallback, source: 'fallback' }
   }
-  return { contextWindow: smallest('contextWindow', 32768), maxOutputTokens: smallest('maxOutputTokens', 8192) }
+  return { contextWindow: smallest('contextWindow', DEFAULT_CONTEXT_WINDOW), maxOutputTokens: smallest('maxOutputTokens', 8192) }
 }
 
 export function applyModelCapabilities(model: DynamicModel): void {
@@ -146,7 +147,15 @@ export function retainModelCapabilities(models: readonly DynamicModel[], previou
 function modelName(id: string): string {
   return id.replace(/^gemini-/, 'Gemini ').replace(/^claude-(sonnet|opus|haiku)-/, (_, tier: string) => `Claude ${tier[0]!.toUpperCase()}${tier.slice(1)} `)
     .replace(/^gpt-oss-/, 'GPT-OSS ').replace(/(\d+)-(\d+)(?=$|-)/, '$1.$2')
-    .replace(/\bflash\b/g, 'Flash').replace(/\bpro\b/g, 'Pro').replace(/(\d+)b\b/gi, '$1B').replace(/-/g, ' ').replace(/^GPT OSS /, 'GPT-OSS ')
+    .replace(/(\d+)b\b/gi, '$1B').replace(/-/g, ' ').replace(/^GPT OSS /, 'GPT-OSS ')
+    .replace(/\b([a-z])([a-z]*)\b/g, (_, head: string, tail: string) => `${head.toUpperCase()}${tail}`)
+}
+
+function thinkingLevels(value: unknown): ThinkingLevel[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((item) => typeof item === 'string' ? item : record(item) && typeof item.thinkingSuffix === 'string' ? item.thinkingSuffix : undefined)
+    .filter((level): level is ThinkingLevel => level !== undefined && EFFORTS.includes(level as ThinkingLevel))
 }
 
 function routeFor(id: string, family: Family, effort: ThinkingLevel | 'default', thinking: boolean): ModelRoute {
@@ -167,6 +176,7 @@ export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' =
   let ignoredCount = 0
   const ignored: Array<{ id: string; reason: string }> = []
   const hidden = new Set(Array.isArray(payload.tieredModelIds) ? payload.tieredModelIds : [])
+  const grouped = record(payload.groupedModels) ? payload.groupedModels : undefined
   // Sort for deterministic results even when Google's object order changes.
   for (const [id, entry] of Object.entries(payload.models).sort(([a], [b]) => a.localeCompare(b))) {
     let info = validId(id) ? identity(id) : undefined
@@ -181,7 +191,8 @@ export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' =
     const shared = id === 'gemini-3-flash-agent'
     const reason = !validId(id) || !record(entry) ? 'invalid-format'
       : entry.isInternal === true ? 'internal'
-      : hidden.has(id) || id.endsWith('-tiered') ? 'tiered'
+      : entry.disabled === true || id.endsWith('-disabled') ? 'disabled'
+      : hidden.has(id) || /-tiered(?:$|-)/.test(id) ? 'tiered'
       : !info && !shared ? 'unsupported-identity' : undefined
     if (reason) {
       ignoredCount++
@@ -193,16 +204,21 @@ export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' =
     const family = shared ? 'gemini' : info!.family
     let group = groups.get(base)
     if (!group) {
-      const display = typeof entry.displayName === 'string' ? entry.displayName.replace(/\s*\((?:off|minimal|low|medium|high|xhigh|max|thinking)\)\s*$/i, '').replace(/\s+(?:low|medium|high)\s*$/i, '').trim().slice(0, 160) : ''
+      const groupMeta = grouped && record(grouped[base]) ? grouped[base] : undefined
+      const groupDisplay = typeof groupMeta?.displayName === 'string' ? groupMeta.displayName.trim().slice(0, 160) : ''
+      const display = groupDisplay || (typeof entry.displayName === 'string' ? entry.displayName.replace(/\s*\((?:off|minimal|low|medium|high|xhigh|max|thinking)\)\s*$/i, '').replace(/\s+(?:low|medium|high)\s*$/i, '').trim().slice(0, 160) : '')
       group = { ...descriptor(base, display || modelName(base)), reasoning: false,
         antigravity: { routes: {}, aliases: {}, defaultEffort: 'default' } }
       groups.set(base, group)
     }
     const caps = capabilities(entry, source, now)
     const thinking = info?.thinking === true || (family === 'claude' && entry.supportsThinking === true)
-    const declared = Array.isArray(entry.supportedThinkingLevels) ? entry.supportedThinkingLevels.filter((level): level is ThinkingLevel => EFFORTS.includes(level as ThinkingLevel)) : []
+    const geminiThinking = family === 'gemini' && entry.supportsThinking === true && typeof entry.thinkingLevel === 'number'
+    const declared = thinkingLevels(entry.supportedThinkingLevels)
+    const groupDeclared = thinkingLevels(grouped && record(grouped[base]) ? grouped[base].supportedThinkingLevels : undefined)
+    const effectiveDeclared = declared.length ? declared : groupDeclared
     const levels: Array<ThinkingLevel | 'default'> = shared ? ['medium', 'high'] : info?.effort ? [info.effort]
-      : declared.length ? declared : thinking ? ['low', 'medium', 'high', 'xhigh', 'max'] : [family === 'claude' && entry.supportsThinking !== true ? 'off' : 'default']
+      : effectiveDeclared.length ? effectiveDeclared : thinking ? ['low', 'medium', 'high', 'xhigh', 'max'] : geminiThinking ? ['low', 'medium', 'high'] : [family === 'claude' && entry.supportsThinking !== true ? 'off' : 'default']
     for (const level of levels) {
       // A concrete variant wins over a shared route/metadata-derived alternative.
       if (!group.antigravity.routes[level] || (info?.effort && identity(id)?.effort)) {
@@ -217,7 +233,7 @@ export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' =
         group.antigravity.routes[level] = { ...route, capabilities: caps }
       }
     }
-    group.antigravity.aliases[id] = info?.effort ?? (thinking ? 'high' : levels[0]!)
+    group.antigravity.aliases[id] = info?.effort ?? (thinking ? 'high' : geminiThinking ? 'medium' : levels[0]!)
     if (shared) {
       group.antigravity.aliases['gemini-3.5-flash-medium'] = 'medium'
       group.antigravity.aliases['gemini-3.5-flash-high'] = 'high'
@@ -312,10 +328,11 @@ export async function fetchAvailableModels(
 
 export async function discoverModelCatalog(access: string, projectId: string, signal?: AbortSignal): Promise<{ models: DynamicModel[]; ignoredCount: number; ignored?: Array<{ id: string; reason: string }> }> {
   let lastStatus: number | undefined
+  const cliVersion = await resolveAgyCliVersion()
   for (const endpoint of ENDPOINTS) {
     const response = await fetch(`${endpoint}/v1internal:fetchAvailableModels`, {
       method: 'POST',
-      headers: antiGravityHeaders(access),
+      headers: antiGravityCliHeaders(access, cliVersion),
       body: JSON.stringify({ project: projectId }),
       ...signal === undefined ? {} : { signal },
     })

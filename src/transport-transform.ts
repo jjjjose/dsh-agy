@@ -1,6 +1,6 @@
 /** Wire model ids and reasoning configuration share one source of truth. */
 export function resolveWireModel(id: string): { id: string; thinking?: Record<string, unknown> } {
-  const variant = /^(gemini-.*)-(low|medium|high)$/.exec(id)
+  const variant = /^(gemini-.*)-(minimal|low|medium|high|xhigh|max)$/.exec(id)
   if (variant) {
     const base = variant[1]!
     const level = variant[2]!
@@ -8,7 +8,7 @@ export function resolveWireModel(id: string): { id: string; thinking?: Record<st
     // public Gemini API. Keep discovery and inference on the same route.
     const wireId = base === 'gemini-3.5-flash'
       ? level === 'low' ? 'gemini-3.5-flash-low' : 'gemini-3-flash-agent'
-      : /^gemini-3\.[678]-flash$/.test(base) || /^gemini-3(?:\.\d+)?-pro$/.test(base) ? id : base
+      : /^gemini-3\.[6-9]-flash$/.test(base) || /^gemini-3(?:\.\d+)?-pro$/.test(base) || /^gemini-[4-9]/.test(base) ? id : base
     return { id: wireId, thinking: { includeThoughts: true, thinkingLevel: level } }
   }
   if (id.includes('claude-') && id.includes('thinking')) return { id, thinking: { includeThoughts: true, thinkingBudget: 32_768 } }

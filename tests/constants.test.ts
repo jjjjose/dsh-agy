@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ANTIGRAVITY_CLI_VERSION,
   ANTIGRAVITY_CLIENT_ID,
   ANTIGRAVITY_CLIENT_SECRET,
   ANTIGRAVITY_SCOPES,
   ENDPOINTS,
   OAUTH_CALLBACK_PORT,
   REDIRECT_URI,
+  antiGravityCliHeaders,
+  antiGravityCliUserAgent,
   antiGravityHeaders,
+  resolveAgyCliVersion,
 } from '../src/constants.ts'
 
 describe('OAuth constants', () => {
@@ -44,5 +48,17 @@ describe('antiGravityHeaders', () => {
   it('reports a platform-specific user agent', () => {
     const headers = antiGravityHeaders('t')
     expect(headers['user-agent']).toMatch(/windows\/amd64|darwin\/arm64|linux\/amd64/)
+  })
+
+  it('builds the antigravity CLI user agent and headers for modern discovery and inference', async () => {
+    const ua = antiGravityCliUserAgent('1.5.22')
+    expect(ua).toMatch(/^antigravity\/cli\/1\.5\.22 \(aidev_client; os_type=.+; arch=.+; auth_method=consumer\)$/)
+    const headers = antiGravityCliHeaders('tok123', '1.5.22')
+    expect(headers.authorization).toBe('Bearer tok123')
+    expect(headers['user-agent']).toBe(ua)
+    const detected = await resolveAgyCliVersion()
+    expect(detected).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(Number(detected.split('.')[0]) * 10000 + Number(detected.split('.')[1]) * 100 + Number(detected.split('.')[2]))
+      .toBeGreaterThanOrEqual(Number(ANTIGRAVITY_CLI_VERSION.split('.')[0]) * 10000 + Number(ANTIGRAVITY_CLI_VERSION.split('.')[1]) * 100 + Number(ANTIGRAVITY_CLI_VERSION.split('.')[2]))
   })
 })

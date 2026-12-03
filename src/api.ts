@@ -23,7 +23,7 @@ import type {
   ToolCall,
 } from '@earendil-works/pi-ai'
 import { convertMessages, isThinkingPart, mapStopReasonString, retainThoughtSignature } from '@earendil-works/pi-ai/api/google-shared'
-import { ENDPOINTS, antiGravityHeaders } from './constants.ts'
+import { ENDPOINTS, antiGravityCliHeaders, resolveAgyCliVersion } from './constants.ts'
 import type { AntiGravityApi } from './models.ts'
 import { cleanContents, cleanSchema, readSse, responseFailure, SchemaConversionError } from './transport-transform.ts'
 import type { DiagnosticRecord } from './diagnostics-format.ts'
@@ -233,10 +233,10 @@ async function openResponse(
     log(provider, { requestId, model: model.id, event: 'request-built', toolCount: declarationCount })
     {
       const endpoint = ENDPOINTS[0]
+      const cliVersion = await resolveAgyCliVersion()
       const headers = {
-        ...Object.fromEntries(Object.entries(options.headers ?? {}).filter((e): e is [string, string] => e[1] !== null)),
-        ...antiGravityHeaders(current.token),
-        .../^gemini-3\.[78]-flash/.test(model.id) ? { 'User-Agent': 'antigravity/cli/1.2.7 (aidev_client; os_type=linux; arch=amd64; cl=962369648; auth_method=consumer)' } : {},
+        ...Object.fromEntries(Object.entries(options.headers ?? {}).filter((e): e is [string, string] => e[1] !== null && e[0].toLowerCase() !== 'user-agent')),
+        ...antiGravityCliHeaders(current.token, cliVersion),
         accept: 'text/event-stream',
         ...model.id.startsWith('claude-') ? { 'anthropic-beta': 'interleaved-thinking-2025-05-14' } : {},
       }

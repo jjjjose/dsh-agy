@@ -286,4 +286,14 @@ describe('tool transport', () => {
     expect(auth.reportLog).toHaveBeenCalledWith(expect.objectContaining({ event: 'request-error', durationMs: expect.any(Number) }))
     expect(JSON.stringify(auth.reportLog.mock.calls)).not.toContain('Invalid call')
   })
+
+  it('sends the Antigravity CLI User-Agent for modern models during inference', async () => {
+    const hydrogen = parseAvailableModels({ models: { 'gemini-4-hydrogen-high': { maxTokens: 1048576, maxOutputTokens: 262144 } } })[0]!
+    mockResponse([{ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] }])
+    const message = await streamAntiGravity(hydrogen, { messages: [] }, { apiKey: JSON.stringify({ token: 'fake', projectId: 'p', accountId: 'a' }), reasoning: 'high' }, provider()).result()
+    expect(message.stopReason).toBe('stop')
+    const requestInit = vi.mocked(fetch).mock.calls[0]![1]!
+    const headers = requestInit.headers as Record<string, string>
+    expect(headers['user-agent']).toMatch(/^antigravity\/cli\/\d+\.\d+\.\d+ \(aidev_client;/)
+  })
 })
