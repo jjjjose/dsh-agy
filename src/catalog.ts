@@ -135,7 +135,7 @@ export class ModelCatalog {
           const text = await fs.readFile(join(this.directory, `${key}.json`), 'utf8')
           if (text.length > 1_000_000) return
           const stored = JSON.parse(text) as { version?: unknown; updatedAt?: unknown; catalog?: unknown; ignoredCount?: unknown }
-          if (stored.version !== 2 || typeof stored.updatedAt !== 'number' || !Number.isSafeInteger(stored.updatedAt)
+          if (stored.version !== 3 || typeof stored.updatedAt !== 'number' || !Number.isSafeInteger(stored.updatedAt)
             || stored.updatedAt < 0 || stored.updatedAt > this.now() || this.now() - stored.updatedAt > MAX_CACHE_AGE) return
           const parsed = parseModelCatalog(stored.catalog, 'cache', this.now())
           this.lifetime.signal.throwIfAborted()
@@ -175,7 +175,9 @@ export class ModelCatalog {
         models[route.id] = entry
       }
       const aliases = Object.fromEntries(snapshot.models.map((model) => [model.id, model.antigravity.aliases]))
-      await this.save(key, { version: 2, updatedAt: snapshot.updatedAt, catalog: { models, aliases }, ignoredCount: snapshot.ignoredCount }).catch(() => this.log('catalog-cache-write-error', 0, requestId))
+      const defaultEfforts = Object.fromEntries(snapshot.models.map((model) => [model.id, model.antigravity.defaultEffort]))
+      const agentModelSorts = [{ groups: [{ modelIds: Object.keys(models) }] }]
+      await this.save(key, { version: 3, updatedAt: snapshot.updatedAt, catalog: { models, aliases, defaultEfforts, agentModelSorts }, ignoredCount: snapshot.ignoredCount }).catch(() => this.log('catalog-cache-write-error', 0, requestId))
       if (this.allowed && !this.allowed.has(key)) {
         this.snapshots.delete(key)
         await fs.unlink(join(this.directory, `${key}.json`)).catch(() => undefined)

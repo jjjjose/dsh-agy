@@ -94,7 +94,7 @@ function capabilities(entry: Record<string, unknown>, source: 'google' | 'cache'
       && typeof stored.verifiedAt === 'number' && stored.verifiedAt <= now && now - stored.verifiedAt <= 24 * 60 * 60_000) {
       return { value: stored.value as number, source: 'cache', verifiedAt: stored.verifiedAt }
     }
-    // Cache v2 must not turn an operational fallback into a confirmed limit.
+    // Never turn an operational fallback into a confirmed limit.
     if (source === 'cache') return { value: fallback, source: 'fallback' }
     return value === undefined ? { value: fallback, source: 'fallback' } : { value, source: 'google', verifiedAt: now }
   }
@@ -168,17 +168,40 @@ function routeFor(id: string, family: Family, effort: ThinkingLevel | 'default',
   return { id }
 }
 
-/** Parse all compatible versions returned by Google, not a fixed allowlist. */
-export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' = 'google', now = Date.now()): { models: DynamicModel[]; ignoredCount: number; ignored: Array<{ id: string; reason: string }> } {
+interface ParsedCatalog {
+  models: DynamicModel[]
+  ignoredCount: number
+  ignored: Array<{ id: string; reason: string }>
+}
+
+function idsFrom(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter(validId) : []
+}
+
+/** AGY exposes an ordered agent roster separate from its internal route dictionary. */
+function agentRoster(value: unknown): Map<string, number> | undefined {
+  if (!Array.isArray(value)) return undefined
+  if (!value.length) return new Map()
+  const groups = value.flatMap((sort) => record(sort) && Array.isArray(sort.groups) ? sort.groups : [])
+  const lists = groups.flatMap((group) => record(group) && Array.isArray(group.modelIds) ? [group.modelIds] : [])
+  if (!lists.length) return undefined // Older responses need not carry UI metadata.
+  return new Map([...new Set(lists.flatMap(idsFrom))].map((id, index) => [id, index]))
+}
+
+/** Parse the AGY agent roster when provided; legacy responses contain only the route dictionary. */
+export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' = 'google', now = Date.now()): ParsedCatalog {
   if (!record(payload) || !record(payload.models)) throw new Error('Antigravity model response must contain a models object')
   if (Object.keys(payload.models).length > 2000) throw new Error('Antigravity model catalog is too large')
   const groups = new Map<string, DynamicModel>()
   let ignoredCount = 0
   const ignored: Array<{ id: string; reason: string }> = []
-  const hidden = new Set(Array.isArray(payload.tieredModelIds) ? payload.tieredModelIds : [])
+  const hidden = new Set(record(payload.tieredModelIds)
+    ? Object.values(payload.tieredModelIds).flatMap(idsFrom) : idsFrom(payload.tieredModelIds))
+  const roster = agentRoster(payload.agentModelSorts)
   const grouped = record(payload.groupedModels) ? payload.groupedModels : undefined
-  // Sort for deterministic results even when Google's object order changes.
-  for (const [id, entry] of Object.entries(payload.models).sort(([a], [b]) => a.localeCompare(b))) {
+  const entries = Object.entries(payload.models).sort(([a], [b]) =>
+    (roster?.get(a) ?? Infinity) - (roster?.get(b) ?? Infinity) || a.localeCompare(b))
+  for (const [id, entry] of entries) {
     let info = validId(id) ? identity(id) : undefined
     // Some agent routes have opaque aliases. Recover a versioned identity only
     // from an unambiguous Google display name; retain the original wire ID.
@@ -193,6 +216,7 @@ export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' =
       : entry.isInternal === true ? 'internal'
       : entry.disabled === true || id.endsWith('-disabled') ? 'disabled'
       : hidden.has(id) || /-tiered(?:$|-)/.test(id) ? 'tiered'
+      : roster && !roster.has(id) ? 'not-in-agent-roster'
       : !info && !shared ? 'unsupported-identity' : undefined
     if (reason) {
       ignoredCount++
@@ -213,12 +237,11 @@ export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' =
     }
     const caps = capabilities(entry, source, now)
     const thinking = info?.thinking === true || (family === 'claude' && entry.supportsThinking === true)
-    const geminiThinking = family === 'gemini' && entry.supportsThinking === true && typeof entry.thinkingLevel === 'number'
     const declared = thinkingLevels(entry.supportedThinkingLevels)
     const groupDeclared = thinkingLevels(grouped && record(grouped[base]) ? grouped[base].supportedThinkingLevels : undefined)
     const effectiveDeclared = declared.length ? declared : groupDeclared
     const levels: Array<ThinkingLevel | 'default'> = shared ? ['medium', 'high'] : info?.effort ? [info.effort]
-      : effectiveDeclared.length ? effectiveDeclared : thinking ? ['low', 'medium', 'high', 'xhigh', 'max'] : geminiThinking ? ['low', 'medium', 'high'] : [family === 'claude' && entry.supportsThinking !== true ? 'off' : 'default']
+      : effectiveDeclared.length ? effectiveDeclared : thinking ? ['low', 'medium', 'high', 'xhigh', 'max'] : [family === 'claude' ? 'off' : 'default']
     for (const level of levels) {
       // A concrete variant wins over a shared route/metadata-derived alternative.
       if (!group.antigravity.routes[level] || (info?.effort && identity(id)?.effort)) {
@@ -233,7 +256,7 @@ export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' =
         group.antigravity.routes[level] = { ...route, capabilities: caps }
       }
     }
-    group.antigravity.aliases[id] = info?.effort ?? (thinking ? 'high' : geminiThinking ? 'medium' : levels[0]!)
+    group.antigravity.aliases[id] = levels.includes('high') && thinking ? 'high' : levels[0]!
     if (shared) {
       group.antigravity.aliases['gemini-3.5-flash-medium'] = 'medium'
       group.antigravity.aliases['gemini-3.5-flash-high'] = 'high'
@@ -250,15 +273,20 @@ export function parseModelCatalog(payload: unknown, source: 'google' | 'cache' =
         }
       }
     }
-    // DSH translates explicit Off into an omitted reasoning option. Therefore
-    // an offered Off route must also be the provider default, or Off would think.
-    group.antigravity.defaultEffort = (['off', 'medium', 'high', 'low', 'xhigh', 'max', 'minimal', 'default'] as const).find((level) => routes[level])!
+    const catalogDefault = source === 'cache' && record(payload.defaultEfforts) ? payload.defaultEfforts[group.id]
+      : validId(payload.defaultAgentModelId) && Object.hasOwn(group.antigravity.aliases, payload.defaultAgentModelId)
+        ? group.antigravity.aliases[payload.defaultAgentModelId] : undefined
+    // DSH omits the reasoning option for Off. Without it, the provider must not think.
+    group.antigravity.defaultEffort = routes.off ? 'off'
+      : typeof catalogDefault === 'string' && Object.hasOwn(routes, catalogDefault) ? catalogDefault as ThinkingLevel | 'default'
+      : (['medium', 'high', 'low', 'xhigh', 'max', 'minimal', 'default'] as const).find((level) => routes[level])!
     const levels = EFFORTS.filter((effort) => routes[effort])
     group.reasoning = levels.some((level) => level !== 'off')
     group.thinkingLevelMap = Object.fromEntries(EFFORTS.map((level) => [level, routes[level] ? level : null]))
   }
   const familyOrder = (id: string) => id.startsWith('gemini-') ? 0 : id.startsWith('claude-') ? 1 : 2
-  const models = [...groups.values()].sort((a, b) => familyOrder(a.id) - familyOrder(b.id) || b.id.localeCompare(a.id, undefined, { numeric: true }))
+  const models = [...groups.values()]
+  if (!roster) models.sort((a, b) => familyOrder(a.id) - familyOrder(b.id) || b.id.localeCompare(a.id, undefined, { numeric: true }))
   // Display-name collisions never merge independent model identities.
   const names = new Map<string, number>()
   for (const model of models) names.set(model.name, (names.get(model.name) ?? 0) + 1)

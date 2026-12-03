@@ -153,9 +153,9 @@ Más detalles: [tutorial en español](docs/TUTORIAL.es.md), [instalación](docs/
 
 **Gemini 4 Argon:** el parser reconoce IDs versionados y alias Gemini con nombre `Gemini 4 Argon`; conserva la ruta, los esfuerzos y los límites anunciados por Google. La página muestra motivos de exclusión para hasta 100 entradas de la última consulta. Esto no añade modelos que Google no haya devuelto. Según la [documentación oficial](https://antigravity.google/docs/models), Argon requiere Ultra o Enterprise elegible y no está disponible en el antiguo Antigravity IDE. La disponibilidad a través del transporte interno de este plugin debe verificarse con la cuenta; reconocer el catálogo no demuestra acceso a inferencia.
 
-El selector muestra una sola entrada por versión: por ejemplo **Gemini 3.8 Flash**, **Gemini 3.1 Pro**, **Claude Sonnet 4.6** o **GPT-OSS 120B**. No hay una lista cerrada de versiones: se incorporan las nuevas versiones compatibles anunciadas por Google y se retiran las ausentes después de una actualización válida.
+El selector sigue el catálogo de agentes que usa `agy models`, cuando Google lo incluye en la respuesta. Muestra una entrada por modelo y agrupa sus variantes en **Effort**. Las rutas auxiliares, deshabilitadas o reservadas para niveles de servicio no se muestran como opciones. Con un catálogo antiguo sin lista de agentes, se utilizan las entradas compatibles del catálogo recibido.
 
-Selecciona Low, Medium o High —solo los disponibles— desde **effort** en la conversación. El plugin traduce modelo + effort al ID de inferencia real. En Claude, las rutas de razonamiento utilizan presupuestos de tokens limitados por el máximo de salida. Si existe una ruta Off, es también la predeterminada: DSH representa Off omitiendo `reasoning`. En modelos sin Off se prefiere Medium, después High y luego los demás niveles disponibles. No se sustituye silenciosamente un modelo ni se reduce el effort al rotar cuentas.
+Selecciona solo entre los esfuerzos disponibles. Por ejemplo, una cuenta que anuncia **Gemini 4 Hydrogen** puede ofrecer Low, Medium, High y Extra High (`xhigh`). Cada variante se envía a su ruta real. Si Google anuncia un esfuerzo predeterminado para el modelo, el plugin lo usa; si el modelo ofrece Off, Off es el predeterminado porque DSH lo traduce a una opción omitida. La rotación de cuentas no sustituye el modelo ni baja el esfuerzo.
 
 El catálogo se consulta al iniciar, al cambiar de cuenta, cada **15 minutos** y mediante **Actualizar modelos**. La página informa origen (Google/caché), fecha, cantidad de modelos/variantes y entradas no compatibles. El refresco usa credenciales de la cuenta sin consumir el presupuesto local de solicitudes de inferencia.
 
@@ -167,7 +167,7 @@ Los IDs antiguos con sufijos siguen resolviéndose internamente si su ruta conti
 
 **Metadatos incompletos:** no se inventan esfuerzos Gemini a partir de un simple `supportsThinking`; se usan variantes explícitas, niveles declarados o la ruta compartida conocida. Sin niveles declarados, una ruta base conserva el comportamiento predeterminado del backend. Se conservan datos confirmados de la misma cuenta/ruta hasta 24 horas desde su verificación original. Si siguen sin existir, los valores operativos 1 000 000/8 192 se etiquetan como **desconocidos/respaldo**, no como límites anunciados. Una variante sin metadatos no reduce los límites conocidos de las otras. Si difieren, DSH muestra el menor límite conocido del grupo y la solicitud aplica el de su ruta; el host no cambia la ventana del selector al elegir effort. Las imágenes solo se anuncian cuando Google declara su soporte. Las familias o modalidades todavía no compatibles no se publican y se contabilizan en la página.
 
-La caché v1 se invalida automáticamente: sus valores sintetizados no se reutilizan como capacidades confirmadas. Después de actualizar a 0.2.2, pulsa **Actualizar modelos** para reconstruirla.
+Las cachés anteriores a la versión 3 se descartan para no volver a mostrar rutas auxiliares. Después de actualizar, el plugin reconstruye el catálogo automáticamente; también puedes hacerlo con **Actualizar modelos**.
 
 ## How it works
 

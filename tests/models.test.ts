@@ -152,6 +152,11 @@ describe('dynamic model grouping and effort routing', () => {
 
   it('parses CLI-era Gemini 4 models, variants, groupedModels, tiered routes, and disabled entries', () => {
     const parsed = parseModelCatalog({
+      defaultAgentModelId: 'gemini-4-hydrogen-high',
+      agentModelSorts: [{ groups: [{ modelIds: [
+        'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low',
+        'gemini-4-carbon-disabled', 'claude-opus-5-5-disabled',
+      ] }] }],
       tieredModelIds: {
         flashLite: ['gemini-3.5-flash-lite'],
         flash: ['gemini-4-hydrogen-tiered-high', 'gemini-3.8-flash-tiered'],
@@ -182,27 +187,37 @@ describe('dynamic model grouping and effort routing', () => {
         'gemini-3-flash': { displayName: 'Gemini 3 Flash', supportsThinking: true, thinkingLevel: 3, maxTokens: 1048576, maxOutputTokens: 65536 },
       },
     })
-    expect(parsed.models.map((item) => item.id)).toEqual(['gemini-4-hydrogen-sonar', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3-flash'])
+    expect(parsed.models.map((item) => item.id)).toEqual(['gemini-4-hydrogen'])
     const hydrogen = parsed.models.find((item) => item.id === 'gemini-4-hydrogen')!
     expect(hydrogen.name).toBe('Gemini 4 Hydrogen')
     expect(hydrogen.reasoning).toBe(true)
     expect(hydrogen.thinkingLevelMap).toEqual({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: null })
     expect(selectModelRoute(hydrogen, 'xhigh')).toMatchObject({ id: 'gemini-4-hydrogen-xhigh', thinking: { includeThoughts: true, thinkingLevel: 'xhigh' } })
 
-    const flash3 = parsed.models.find((item) => item.id === 'gemini-3-flash')!
-    expect(flash3.reasoning).toBe(true)
-    expect(flash3.thinkingLevelMap).toEqual({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: null, max: null })
-    expect(selectModelRoute(flash3, 'high')).toMatchObject({ id: 'gemini-3-flash', thinking: { includeThoughts: true, thinkingLevel: 'high' } })
-
-    const sonar = parsed.models.find((item) => item.id === 'gemini-4-hydrogen-sonar')!
-    expect(sonar.name).toBe('Gemini 4 Hydrogen Sonar')
-    expect(sonar.reasoning).toBe(true)
+    expect(selectModelRoute(hydrogen).id).toBe('gemini-4-hydrogen-high')
     expect(parsed.ignored).toEqual(expect.arrayContaining([
+      { id: 'gemini-4-hydrogen-sonar', reason: 'not-in-agent-roster' },
+      { id: 'gemini-3.5-flash-lite', reason: 'tiered' },
       { id: 'claude-opus-5-5-disabled', reason: 'disabled' },
       { id: 'gemini-4-carbon-disabled', reason: 'disabled' },
       { id: 'gemini-4-hydrogen-tiered-high', reason: 'tiered' },
       { id: 'gemini-4-hydrogen-tiered-xhigh', reason: 'tiered' },
     ]))
+  })
+
+  it('preserves agent order, distinguishes an empty roster, and does not invent efforts from a numeric level', () => {
+    const models = {
+      'gemini-4-argon-high': {},
+      'gemini-3-flash': { supportsThinking: true, thinkingLevel: 3 },
+    }
+    const sorts = (modelIds: string[]) => [{ groups: [{ modelIds }] }]
+    const ranked = parseAvailableModels({ models, agentModelSorts: sorts(['gemini-3-flash', 'gemini-4-argon-high']) })
+    expect(ranked.map((model) => model.id)).toEqual(['gemini-3-flash', 'gemini-4-argon'])
+    expect(ranked[0]?.reasoning).toBe(false)
+    expect(selectModelRoute(ranked[0]!)).toMatchObject({ id: 'gemini-3-flash' })
+    expect(parseAvailableModels({ models, agentModelSorts: sorts([]) })).toEqual([])
+    expect(parseAvailableModels({ models, agentModelSorts: [] })).toEqual([])
+    expect(parseAvailableModels({ models, agentModelSorts: [{}] })).toHaveLength(2)
   })
 
   it('defaults omitted contextWindow to 1_000_000 fallback while announced limits still override it', () => {

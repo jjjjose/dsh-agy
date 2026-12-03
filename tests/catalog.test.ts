@@ -202,7 +202,7 @@ describe('account-scoped dynamic catalog', () => {
     expect(fresh.models()).toEqual([])
   })
 
-  it('restores v2 confirmed and unknown limits with their provenance and route-specific values', async () => {
+  it('restores confirmed and unknown limits with their provenance and route-specific values', async () => {
     const data = parseModelCatalog({ models: { 'gemini-3.8-flash-high': { maxTokens: 1048576, maxOutputTokens: 65536 }, 'gemini-3.8-flash-low': {} } })
     const { catalog, directory } = await setup({ discover: async () => data, now: () => 1000 })
     await catalog.get(authA)
@@ -215,22 +215,27 @@ describe('account-scoped dynamic catalog', () => {
     expect(fresh.status().models[0]?.variants.find((variant) => variant.effort === 'low')?.capabilities.contextWindow.source).toBe('fallback')
   })
 
-  it('round-trips Gemini 4 xhigh routes and numeric-thinkingLevel Gemini efforts through v2 disk cache', async () => {
-    const data = parseModelCatalog({ models: {
-      'gemini-4-hydrogen-low': { maxTokens: 1048576, maxOutputTokens: 262144 },
-      'gemini-4-hydrogen-xhigh': { maxTokens: 1048576, maxOutputTokens: 262144 },
-      'gemini-3-flash': { supportsThinking: true, thinkingLevel: 3, maxTokens: 1048576, maxOutputTokens: 65536 },
-    } })
+  it('round-trips ranked models, provider default, and xhigh routes through the disk cache', async () => {
+    const data = parseModelCatalog({
+      defaultAgentModelId: 'gemini-4-hydrogen-xhigh',
+      agentModelSorts: [{ groups: [{ modelIds: ['gemini-3-flash', 'gemini-4-hydrogen-low', 'gemini-4-hydrogen-xhigh'] }] }],
+      models: {
+        'gemini-4-hydrogen-low': { maxTokens: 1048576, maxOutputTokens: 262144 },
+        'gemini-4-hydrogen-xhigh': { maxTokens: 1048576, maxOutputTokens: 262144 },
+        'gemini-3-flash': { supportsThinking: true, thinkingLevel: 3, maxTokens: 1048576, maxOutputTokens: 65536 },
+        'gemini-4-hydrogen-sonar': { supportsThinking: true, thinkingLevel: 1 },
+      },
+    })
     const { catalog, directory } = await setup({ discover: async () => data, now: () => 1000 })
     await catalog.get(authA)
     const fresh = new ModelCatalog({ directory, now: () => 1001 })
     catalogs.push(fresh)
     await fresh.activate(authA)
-    const hydrogen = await fresh.resolve(authA, 'gemini-4-hydrogen', 'xhigh')
+    expect(fresh.models().map((model) => model.id)).toEqual(['gemini-3-flash', 'gemini-4-hydrogen'])
+    const hydrogen = await fresh.resolve(authA, 'gemini-4-hydrogen')
     expect(selectModelRoute(hydrogen).id).toBe('gemini-4-hydrogen-xhigh')
     expect(hydrogen.thinkingLevelMap?.xhigh).toBe('xhigh')
-    const flash = await fresh.resolve(authA, 'gemini-3-flash', 'high')
-    expect(selectModelRoute(flash)).toMatchObject({ id: 'gemini-3-flash', thinking: { includeThoughts: true, thinkingLevel: 'high' } })
+    await expect(fresh.resolve(authA, 'gemini-3-flash', 'high')).rejects.toThrow('does not offer effort')
   })
 
   it('cancels one caller without aborting a shared refresh, and disposal aborts discovery', async () => {
