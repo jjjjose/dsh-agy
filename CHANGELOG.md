@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.7 — 2026-12-03
+
+- El catálogo sigue la lista que anuncia `agy models` y agrupa los esfuerzos por modelo. Las rutas auxiliares no se publican y la caché v3 conserva el orden y el esfuerzo predeterminado.
+- El transporte utiliza las entradas públicas del adaptador DSH, envía las secuencias de parada y conserva la ruta real en el historial. No reenvía firmas de razonamiento de otra variante ni da por terminada una respuesta truncada.
+- Se añadió una prueba del bundle con el runtime instalado de DSH Desktop, reproducible con HTTP simulado o con una cuenta Antigravity habilitada.
+
 ## 0.2.6 — 2026-12-03
 
 - El plugin reconoce `quotaResetDelay` y `quotaResetTimeStamp` en los errores de cuota de Google. Cuando la cuenta sigue en pausa, muestra la hora de reintento en UTC y distingue los plazos de Google del respaldo local de 30 minutos. Las pausas anteriores sin procedencia conservan su vencimiento.
