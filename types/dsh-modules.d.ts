@@ -74,17 +74,22 @@ declare module '@deepseek-ai/dsh-llm-pi-ai' {
     }
     resolveAttachments?: () => unknown
   }
-  /** Generic adapter bridging a pi-ai provider to the Harness LLM service. */
+  interface GenerateOptions {
+    provider: string
+    model: string
+    stop?: string[]
+    tools?: Array<{ name: string; description: string; parameters: Record<string, unknown>; deferLoading?: boolean }>
+    [key: string]: unknown
+  }
+  /** Public adapter contract used by DSH for direct and prepared requests. */
   export class PiAiAdapter {
     constructor(options: PiAiAdapterOptions)
-    listModels(provider: string): Promise<Array<{ provider: string; id: string; name: string; inputModalities: string[] }>>
-    /** Dispatch used by direct streams and frozen prepareCall() streams. */
-    streamWithSnapshot(options: {
-      provider: string
-      model: string
-      tools?: Array<{ name: string; description: string; parameters: Record<string, unknown>; deferLoading?: boolean }>
-      [key: string]: unknown
-    }, snapshot: unknown): AsyncGenerator<unknown>
+    listModels(provider: string): Promise<readonly { provider: string; id: string; name: string; inputModalities?: readonly string[] }[]>
+    stream(options: GenerateOptions): AsyncIterable<unknown>
+    prepareCall(...args: [provider: string, model: string, signal?: AbortSignal]): Promise<{
+      model: unknown
+      stream(options: GenerateOptions): AsyncIterable<unknown>
+    }>
   }
 }
 

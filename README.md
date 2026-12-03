@@ -22,7 +22,7 @@ Sign in with your Google account and use the models from your **Antigravity Codi
 
 ### Requisitos
 
-- **DeepSeek Harness 0.2.1-alpha.2 o una versión superior compatible**. Las dependencias admiten versiones posteriores; el adaptador comprueba la API de snapshots al cargar. Las APIs alpha pueden cambiar: consulta la matriz de validación antes de actualizar.
+- **DeepSeek Harness 0.2.1-alpha.2 o una versión superior compatible**. El transporte usa las entradas públicas `stream` y `prepareCall` del adaptador. Consulta la [matriz de validación](docs/VALIDATION.md) antes de actualizar.
 - El host debe proporcionar **`@earendil-works/pi-ai` 1.x** (validado con 1.0.2); el transporte consume su formato de transcript, no los campos antiguos de contexto.
 - Cuenta Google con acceso a **Antigravity** e Internet para autorizarla.
 - `pnpm` disponible para el instalador de plugins de DSH. Si el instalador no lo encuentra, instala pnpm siguiendo su documentación y reinicia DSH.
@@ -136,6 +136,7 @@ dsh plugin --profile web remove dsh-agy
 | Síntoma | Qué hacer |
 | --- | --- |
 | Incompatible con DSH | Comprueba versión del host y del paquete; no ignores la advertencia para forzar la carga. |
+| Google devuelve `403 PERMISSION_DENIED` e indica que deshabilitó el servicio para tu cuenta | Comprueba el estado de la cuenta en Antigravity y sigue el proceso de soporte o apelación indicado por Google. Un catálogo visible no acredita acceso a generación. |
 | No aparece el botón | Instala la raíz del paquete y reinicia completamente DSH; comprueba aplicación/perfil. |
 | Google no se abre | Usa el enlace alternativo y verifica el bloqueo de ventanas. |
 | Callback `51121` ocupado | Cancela otros intentos de autorización antes de reintentar. |

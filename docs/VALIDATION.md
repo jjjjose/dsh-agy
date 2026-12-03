@@ -12,6 +12,19 @@ npm run build
 npm run smoke
 ```
 
+## Prueba del paquete con DSH Desktop (macOS)
+
+Desde una sesión Desktop que exporte `DSH_INSTALL_DIR` y `DSH_NODE_EXECUTABLE`:
+
+```sh
+npm run build
+ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/smoke-desktop.mjs
+```
+
+El script monta el bundle con Cordis, `llm` y pi-ai de Desktop. Con HTTP simulado comprueba el catálogo, el prompt de sistema, el historial, una llamada de función, su resultado y una secuencia de parada. No modifica el perfil activo ni usa credenciales reales por defecto.
+
+Para enviar esos prompts sintéticos a Antigravity, añade `--live`. Este escenario requiere que `agy models` y el complemento usen la misma cuenta habilitada, con Gemini 4 Hydrogen disponible; la prueba usa temporalmente una copia del estado de cuentas del plugin y consume cuota. Si Google deshabilitó la generación para la cuenta, no reintentes con cambios de cabeceras: usa el proceso de soporte de Google.
+
 ## Comprobación Desktop / Web
 
 ### Matriz de compatibilidad del adaptador
@@ -19,7 +32,7 @@ npm run smoke
 | Host | Validación |
 | --- | --- |
 | DSH `0.2.1-alpha.2`, pi-ai `1.0.2` | Prueba contra las fuentes reales del adaptador, con HTTP simulado: ocho streams aislados, entrada directa y preparada, orden usage/finish e IDs únicos. |
-| Versiones posteriores | Admitidas por las dependencias, sujetas a la API de snapshots. Ejecutar `test:host` contra cada versión antes de declararla validada. |
+| DSH Desktop `0.2.2-rc.5`, pi-ai `1.3.0` | Bundle construido, montado en Cordis con HTTP simulado; catálogo, variantes, contexto, herramientas y `stop` probados con el servicio LLM instalado. |
 | DSH Desktop/Web + Google + Argon | Requiere validación manual con cuenta elegible; las pruebas del parser no demuestran disponibilidad remota. |
 
 Para probar un checkout de DSH con sus dependencias instaladas, sin los mocks del adaptador:

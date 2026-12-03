@@ -6,13 +6,18 @@ import { scopedStream } from './inference-scope.ts'
 export class AntigravityAdapter extends PiAiAdapter {
   constructor(options: ConstructorParameters<typeof PiAiAdapter>[0], private readonly visibleIds: () => ReadonlySet<string>, private readonly reportLog?: (entry: DiagnosticRecord) => void) {
     super(options)
-    if (typeof PiAiAdapter.prototype.streamWithSnapshot !== 'function' || typeof PiAiAdapter.prototype.listModels !== 'function') {
-      throw new Error('dsh-agy requires the PiAiAdapter snapshot API from DSH 0.2.1-alpha.2 or a compatible newer host. Update DSH and dsh-agy together.')
-    }
   }
 
-  override streamWithSnapshot(...args: Parameters<PiAiAdapter['streamWithSnapshot']>) {
-    const [options, snapshot] = args
+  override stream(options: Parameters<PiAiAdapter['stream']>[0]) {
+    return this.scopeRequest(options, (request) => super.stream(request))
+  }
+
+  override async prepareCall(...args: Parameters<PiAiAdapter['prepareCall']>) {
+    const prepared = await super.prepareCall(...args)
+    return { ...prepared, stream: (options: Parameters<typeof prepared.stream>[0]) => this.scopeRequest(options, prepared.stream) }
+  }
+
+  private scopeRequest<T>(options: Parameters<PiAiAdapter['stream']>[0], stream: (request: typeof options) => AsyncIterable<T>) {
     const requestId = `agent-${crypto.randomUUID()}`
     const tools = options.tools
     const deferredToolCount = tools?.filter((tool) => tool.deferLoading === true).length ?? 0
@@ -20,9 +25,10 @@ export class AntigravityAdapter extends PiAiAdapter {
       this.reportLog?.({ requestId, model: options.model,
         event: 'adapter-tools', toolCount: tools?.length ?? 0, deferredToolCount })
     } catch { /* Diagnostics must never affect generation. */ }
-    // Tool admission belongs to DSH. pi-ai 1.x carries the admitted declarations
-    // in transcript system messages; don't change deferred-tool permissions.
-    return scopedStream(requestId, super.streamWithSnapshot(options, snapshot))
+    // The generic bridge rejects stop sequences; the AGY wire supports them.
+    // Tool admission and transcript conversion still belong to DSH.
+    const { stop, ...request } = options
+    return scopedStream({ requestId, stop: stop?.slice() }, stream(stop === undefined ? options : request))
   }
 
   override async listModels(provider: string) {

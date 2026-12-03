@@ -11,14 +11,14 @@ vi.mock('@deepseek-ai/dsh-llm-pi-ai', () => ({
     async listModels(provider: string) {
       return this.options.profiles().get(provider)!.piProvider.getModels().map((model) => ({ provider, id: model.id, name: model.name, inputModalities: model.input }))
     }
-    // Mirror the installed host: both entry points dispatch through the same
-    // method, and piContext drops declarations still marked deferLoading.
-    stream(options: unknown) { return this.streamWithSnapshot(options, this.options.profiles()) }
+    // The private method is deliberately not named as in current DSH.
+    stream(options: unknown) { return this.dispatch(options, this.options.profiles()) }
     async prepareCall() {
       const snapshot = this.options.profiles()
-      return { stream: (options: unknown) => this.streamWithSnapshot(options, snapshot) }
+      return { stream: (options: unknown) => this.dispatch(options, snapshot) }
     }
-    async *streamWithSnapshot(options: any, snapshot: any) {
+    private async *dispatch(options: any, snapshot: any) {
+      if (options.stop !== undefined) throw new Error('Generic adapter does not handle stop sequences')
       dispatch.received(options, snapshot)
       const model = snapshot.get(options.provider).piProvider.getModels().find((model: any) => model.id === options.model)
       yield buildEnvelope(model, normalizeContext({ messages: [], tools: options.tools?.filter((tool: any) => !tool.deferLoading) }), {}, 'test-project')
@@ -54,7 +54,7 @@ describe('Antigravity tool admission', () => {
     const tool = Object.freeze({ name: 'bash', description: 'Run a command', parameters })
     const options = Object.freeze({ provider: 'google-antigravity', model: 'gemini-9.2-pro', tools: Object.freeze([tool]) })
     const host = adapter as any
-    const stream = entry === 'direct' ? host.stream(options) : (await host.prepareCall()).stream(options)
+    const stream = (entry === 'direct' ? host.stream(options) : (await host.prepareCall()).stream(options))[Symbol.asyncIterator]()
     const result = await stream.next()
     expect(result.value.request.tools[0].functionDeclarations).toEqual([
       { name: 'bash', description: 'Run a command', parameters: { type: 'OBJECT', properties: { command: { type: 'STRING' } }, required: ['command'] } },
@@ -65,10 +65,24 @@ describe('Antigravity tool admission', () => {
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'adapter-tools', toolCount: 1, deferredToolCount: 0 }))
   })
 
+  it('keeps stop sequences isolated across concurrent direct and prepared requests', async () => {
+    const { adapter } = toolAdapter()
+    const options = { provider: 'google-antigravity', model: 'gemini-9.2-pro' }
+    const prepared = await adapter.prepareCall(options.provider, options.model)
+    const stops = ['FIRST']
+    const direct = adapter.stream({ ...options, stop: stops })
+    stops[0] = 'CHANGED'
+    const second = prepared.stream({ ...options, stop: ['SECOND'] })[Symbol.asyncIterator]()
+    const [firstChunk, secondChunk] = await Promise.all([direct.next(), second.next()])
+    expect(firstChunk.value).toMatchObject({ request: { generationConfig: { stopSequences: ['FIRST'] } } })
+    expect(secondChunk.value).toMatchObject({ request: { generationConfig: { stopSequences: ['SECOND'] } } })
+    await Promise.all([direct.return(undefined), second.return?.()])
+  })
+
   it('does not invent tools or change requests without deferred declarations', async () => {
     const { adapter, profiles, log } = toolAdapter()
     const options = Object.freeze({ provider: 'google-antigravity', model: 'gemini-9.2-pro', tools: [] })
-    const stream = adapter.streamWithSnapshot(options, profiles)
+    const stream = adapter.stream(options)
     const result = await stream.next()
     expect(result.value.request.tools).toBeUndefined()
     expect(result.value.request.toolConfig).toEqual({ functionCallingConfig: { mode: 'NONE' } })
@@ -78,13 +92,13 @@ describe('Antigravity tool admission', () => {
 
   it('does not let failed instrumentation interfere with dispatch', async () => {
     const { adapter, profiles } = toolAdapter(() => { throw new Error('diagnostic failure') })
-    await expect(adapter.streamWithSnapshot({ provider: 'google-antigravity', model: 'gemini-9.2-pro' }, profiles).next()).resolves.toMatchObject({ done: false })
+    await expect(adapter.stream({ provider: 'google-antigravity', model: 'gemini-9.2-pro' }).next()).resolves.toMatchObject({ done: false })
   })
   it('leaves deferred-tool admission to DSH instead of enabling additional tools', async () => {
     const { adapter, profiles } = toolAdapter()
     const tool = Object.freeze({ name: 'bash', description: '', parameters: {}, deferLoading: true })
     const options = Object.freeze({ provider: 'google-antigravity', model: 'gemini-9.2-pro', tools: [tool] })
-    const result = await adapter.streamWithSnapshot(options, profiles).next()
+    const result = await adapter.stream(options).next()
     expect(result.value.request.tools).toBeUndefined()
     expect(dispatch.received.mock.lastCall?.[0]).toBe(options)
     expect(tool.deferLoading).toBe(true)

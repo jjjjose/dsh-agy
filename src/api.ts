@@ -111,25 +111,31 @@ export function buildEnvelope(
   const transcript = normalizeContext(context)
   const tools = getCurrentTools(transcript.messages)
   const systemPrompt = getCurrentSystemPrompt(transcript.messages)
+  const wire = selectModelRoute(model, (options as SimpleStreamOptions).reasoning)
+  const claude = wire.id.startsWith('claude-')
   const googleModel = model as unknown as Model<'google-generative-ai'>
   const history: TranscriptContext = {
     ...transcript,
-    messages: transcript.messages.map((message) => message.role === 'assistant'
-      ? { ...message, content: message.content.filter((part) => part.type !== 'thinking' || (!model.id.startsWith('claude-') && message.model === model.id && message.provider === model.provider)) }
-      : message),
+    messages: transcript.messages.map((message) => {
+      if (message.role !== 'assistant') return message
+      const native = message.provider === model.provider && message.api === model.api && message.model === model.id
+      // Older replay records did not store a route. Trust them only when the
+      // saved model is itself the wire ID (not a grouped picker identity).
+      if (!claude && native && (message.responseModel ?? message.model) === wire.id) return message
+      return { ...message, api: 'dsh-agy-foreign', content: message.content.filter((part) => part.type !== 'thinking') }
+    }),
   }
   const request: Record<string, unknown> = {
-    contents: cleanContents(convertMessages(googleModel, history), model.id.startsWith('claude-')),
+    contents: cleanContents(convertMessages(googleModel, history), claude),
     ...options.sessionId === undefined ? {} : { sessionId: options.sessionId },
   }
   if (systemPrompt) {
     request.systemInstruction = { role: 'user', parts: [{ text: systemPrompt }] }
   }
   const generationConfig: Record<string, unknown> = {}
-  const wire = selectModelRoute(model, (options as SimpleStreamOptions).reasoning)
   if (wire.thinking) generationConfig.thinkingConfig = wire.thinking
   const reasoning = (options as SimpleStreamOptions).reasoning
-  if (model.id.includes('claude-') && typeof wire.thinking?.thinkingBudget === 'number') {
+  if (claude && typeof wire.thinking?.thinkingBudget === 'number') {
     const budgets: Record<string, number> = { off: 0, minimal: 1024, low: 8192, medium: 16384, high: 32768, xhigh: 32768, max: 32768 }
     const custom = (options as SimpleStreamOptions).thinkingBudgets
     const budget = reasoning === undefined ? wire.thinking.thinkingBudget : (custom as Record<string, number> | undefined)?.[reasoning] ?? budgets[reasoning] ?? 16384
@@ -137,12 +143,14 @@ export function buildEnvelope(
     generationConfig.thinkingConfig = { includeThoughts: limited > 0, thinkingBudget: limited }
   }
   if (options.temperature !== undefined) generationConfig.temperature = options.temperature
+  const stop = inferenceScope.getStore()?.stop
+  if (stop?.length) generationConfig.stopSequences = [...stop]
   const outputLimit = wire.capabilities?.maxOutputTokens?.value ?? model.maxTokens
   if (options.maxTokens !== undefined && (!Number.isSafeInteger(options.maxTokens) || options.maxTokens <= 0 || options.maxTokens > outputLimit)) {
     throw new Error(`Antigravity output token limit must be between 1 and ${outputLimit} for ${wire.id}`)
   }
   generationConfig.maxOutputTokens = options.maxTokens ?? outputLimit
-  if (Object.keys(generationConfig).length > 0) request.generationConfig = generationConfig
+  request.generationConfig = generationConfig
   if (tools.length > 0) {
     // Cloud Code Assist's function declarations use the protobuf Schema field,
     // not the public Gemini API's arbitrary parametersJsonSchema field.
@@ -150,14 +158,14 @@ export function buildEnvelope(
     // before local references can be resolved.
     request.tools = [{ functionDeclarations: tools.map((tool) => {
       try {
-        return { name: tool.name, description: tool.description, parameters: normalizeToolSchema(tool.parameters, model.id.startsWith('claude-')) }
+        return { name: tool.name, description: tool.description, parameters: normalizeToolSchema(tool.parameters, claude) }
       } catch (error) {
         throw new ToolSchemaError(tool.name, error instanceof SchemaConversionError ? error.schemaPath : undefined, `Tool ${tool.name}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }) }]
-  } else {
-    // Agent instructions/history can mention tools even in a tool-free request.
-    // Do not let the backend attempt undeclared functions in that case.
+  }
+  // Agent instructions/history can mention tools even in a tool-free request.
+  if (!tools.length || (options as SimpleStreamOptions).toolChoice === 'none') {
     request.toolConfig = { functionCallingConfig: { mode: 'NONE' } }
   }
   return {
@@ -194,7 +202,7 @@ async function openResponse(
   provider: AuthProvider,
   requestId: string,
   sending: (accountId: string) => void,
-): Promise<{ response: Response; auth: RequestAuth }> {
+): Promise<{ response: Response; auth: RequestAuth; wireId: string }> {
   let current = auth
   for (let attempt = 0; attempt < 3; attempt++) {
     options.signal?.throwIfAborted()
@@ -234,16 +242,18 @@ async function openResponse(
     {
       const endpoint = ENDPOINTS[0]
       const cliVersion = await resolveAgyCliVersion()
-      const headers = {
-        ...Object.fromEntries(Object.entries(options.headers ?? {}).filter((e): e is [string, string] => e[1] !== null && e[0].toLowerCase() !== 'user-agent')),
-        ...antiGravityCliHeaders(current.token, cliVersion),
-        accept: 'text/event-stream',
-        ...model.id.startsWith('claude-') ? { 'anthropic-beta': 'interleaved-thinking-2025-05-14' } : {},
+      const headers = new Headers()
+      for (const [name, value] of Object.entries(options.headers ?? {})) {
+        if (value !== null) headers.set(name, value)
       }
+      // Provider-managed auth and protocol headers win case-insensitively.
+      for (const [name, value] of Object.entries(antiGravityCliHeaders(current.token, cliVersion))) headers.set(name, value)
+      headers.set('accept', 'text/event-stream')
+      if (route.id.startsWith('claude-')) headers.set('anthropic-beta', 'interleaved-thinking-2025-05-14')
       let response: Response
       try {
         sending(current.accountId)
-        response = await fetch(`${endpoint}/v1internal:streamGenerateContent?alt=sse`, {
+        response = await (options.fetch ?? fetch)(`${endpoint}/v1internal:streamGenerateContent?alt=sse`, {
           method: 'POST', headers, body,
           ...options.signal === undefined ? {} : { signal: options.signal },
         })
@@ -257,7 +267,7 @@ async function openResponse(
       try { await options.onResponse?.({ status: response.status, headers: headerRecord }, model) }
       catch (error) { await response.body?.cancel(); throw error }
       if (response.ok) {
-        return { response, auth: current }
+        return { response, auth: current, wireId: route.id }
       }
       const failure = await responseFailure(response)
       let retryWindow: string | void = undefined
@@ -299,7 +309,7 @@ export function streamAntiGravity(
   void (async () => {
     let requestAccountId = ''
     let release: (() => void) | undefined
-    const requestId = inferenceScope.getStore() ?? `agent-${crypto.randomUUID()}`
+    const requestId = inferenceScope.getStore()?.requestId ?? `agent-${crypto.randomUUID()}`
     const startedAt = Date.now()
     let stage: DiagnosticRecord['stage'] = 'authentication'
     const toolCount = getCurrentTools(normalizeContext(context).messages).length
@@ -313,6 +323,8 @@ export function streamAntiGravity(
       stage = 'request'
       const opened = await openResponse(model, context, options, auth, provider, requestId, (accountId) => { requestAccountId = accountId })
       requestAccountId = opened.auth.accountId
+      // DSH preserves this separately from the grouped model ID in replay state.
+      output.responseModel = opened.wireId
       const response = opened.response
       stage = 'stream'
       if (response.body === null) throw new Error('Antigravity returned no response stream')
@@ -338,10 +350,10 @@ export function streamAntiGravity(
         if (output.responseId === undefined && data.responseId !== undefined) output.responseId = data.responseId
         const candidate = data.candidates?.[0]
         for (const part of candidate?.content?.parts ?? []) {
-          if (part.text === undefined && part.thoughtSignature !== undefined && current?.type === 'thinking') {
+          if (part.functionCall === undefined && part.text === undefined && part.thoughtSignature !== undefined && current?.type === 'thinking') {
             current.thinkingSignature = part.thoughtSignature
           }
-          if (part.text === undefined && part.thoughtSignature !== undefined && current?.type === 'text') {
+          if (part.functionCall === undefined && part.text === undefined && part.thoughtSignature !== undefined && current?.type === 'text') {
             current.textSignature = part.thoughtSignature
           }
           if (part.text !== undefined) {
@@ -424,7 +436,8 @@ export function streamAntiGravity(
       }
       for await (const text of readSse(response.body, options.signal)) consume(JSON.parse(text) as ResponseChunk)
       closeCurrent()
-      if (output.content.length === 0 || output.content.every((block) => block.type === 'text' && !block.text.trim())) {
+      if (finishReason === undefined) throw new Error('Antigravity stream ended without finish_reason')
+      if (finishReason === 'STOP' && !output.content.some((block) => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()))) {
         stage = 'empty-response'
         provider.reportDiagnostic?.({ model: model.id, finishReason, kind: 'empty-response' })
         throw new Error(`Antigravity returned an empty response (finishReason: ${finishReason ?? 'missing'})`)

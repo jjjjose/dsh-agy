@@ -20,7 +20,7 @@ describe('pi-ai 1.x transcript integration', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(`data: ${JSON.stringify({ response: { candidates: [{ content: { parts: [{ functionCall: { name: 'bash', args: { command: 'pwd' } } }] }, finishReason: 'STOP' }] } })}\n\n`, { headers: { 'content-type': 'text/event-stream' } })))
     const context: Context = { systemPrompt: 'You are a test assistant.', tools: [bash], messages: [{ role: 'user', content: 'Show the directory', timestamp: 0 }] }
     expect(normalizeContext(context)).not.toHaveProperty('tools') // Regression: the old code read this field.
-    const result = await inferenceScope.run('agent-integration', () => models.streamSimple(model, context, { apiKey: JSON.stringify({ token: 'private-token', projectId: 'p', accountId: 'a' }), reasoning: 'high' }).result())
+    const result = await inferenceScope.run({ requestId: 'agent-integration' }, () => models.streamSimple(model, context, { apiKey: JSON.stringify({ token: 'private-token', projectId: 'p', accountId: 'a' }), reasoning: 'high' }).result())
     expect(result.errorMessage).toBeUndefined()
     expect(result.content[0]).toMatchObject({ type: 'toolCall', name: 'bash', arguments: { command: 'pwd' } })
     const body = JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string)

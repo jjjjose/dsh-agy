@@ -236,6 +236,36 @@ describe('tool transport', () => {
     expect(JSON.stringify(auth.reportLog.mock.calls)).not.toContain('private cancellation text')
   })
 
+  it('keeps a tool signature on the call and only replays it on the same AGY variant', async () => {
+    const grouped = parseAvailableModels({ models: { 'gemini-4-hydrogen-low': {}, 'gemini-4-hydrogen-high': {} } })[0]!
+    mockResponse([{ candidates: [{ content: { parts: [
+      { text: 'Checking the code.' },
+      { functionCall: { name: 'glob', args: { pattern: 'fixture' } }, thoughtSignature: 'c2ln' },
+    ] }, finishReason: 'STOP' }] }])
+    const output = await streamAntiGravity(grouped, { messages: [], tools }, { apiKey: JSON.stringify({ token: 'fake', projectId: 'p' }), reasoning: 'low' }, provider()).result()
+    expect(output.responseModel).toBe('gemini-4-hydrogen-low')
+    expect(output.content[0]).toEqual({ type: 'text', text: 'Checking the code.' })
+    const call = output.content.find((part) => part.type === 'toolCall')!
+    const context: Context = { messages: [output, { role: 'toolResult', toolCallId: call.id, toolName: call.name, content: [{ type: 'text', text: 'fixture.txt' }], isError: false, timestamp: 0 }] }
+    const same = JSON.stringify(buildEnvelope(grouped, context, { reasoning: 'low' }, 'p'))
+    const switched = JSON.stringify(buildEnvelope(grouped, context, { reasoning: 'high' }, 'p'))
+    expect(same).toContain('"thoughtSignature":"c2ln"')
+    expect(switched).not.toContain('thoughtSignature')
+    expect(switched).toContain('"output":"fixture.txt"')
+  })
+
+  it('does not report a truncated or reasoning-only stream as a successful answer', async () => {
+    const options = { apiKey: JSON.stringify({ token: 'fake', projectId: 'p' }) }
+    mockResponse([{ candidates: [{ content: { parts: [{ text: 'partial text' }] } }] }])
+    const truncated = await streamAntiGravity(model, { messages: [] }, options, provider()).result()
+    expect(truncated.stopReason).toBe('error')
+    expect(truncated.errorMessage).toContain('without finish_reason')
+    mockResponse([{ candidates: [{ content: { parts: [{ text: 'thinking', thought: true }] }, finishReason: 'STOP' }] }])
+    const reasoningOnly = await streamAntiGravity(model, { messages: [] }, options, provider()).result()
+    expect(reasoningOnly.stopReason).toBe('error')
+    expect(reasoningOnly.errorMessage).toContain('empty response')
+  })
+
   it('retains text signatures supplied in a later SSE frame for Gemini history', async () => {
     mockResponse([
       { candidates: [{ content: { parts: [{ text: 'answer' }] } }] },
@@ -292,10 +322,15 @@ describe('tool transport', () => {
   it('sends the Antigravity CLI User-Agent for modern models during inference', async () => {
     const hydrogen = parseAvailableModels({ models: { 'gemini-4-hydrogen-high': { maxTokens: 1048576, maxOutputTokens: 262144 } } })[0]!
     mockResponse([{ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] }])
-    const message = await streamAntiGravity(hydrogen, { messages: [] }, { apiKey: JSON.stringify({ token: 'fake', projectId: 'p', accountId: 'a' }), reasoning: 'high' }, provider()).result()
+    const message = await streamAntiGravity(hydrogen, { messages: [] }, {
+      apiKey: JSON.stringify({ token: 'fake', projectId: 'p', accountId: 'a' }), reasoning: 'high',
+      headers: { Authorization: 'Bearer stale', 'User-Agent': 'incorrect', 'X-Test': 'preserved' },
+    }, provider()).result()
     expect(message.stopReason).toBe('stop')
     const requestInit = vi.mocked(fetch).mock.calls[0]![1]!
-    const headers = requestInit.headers as Record<string, string>
-    expect(headers['user-agent']).toMatch(/^antigravity\/cli\/\d+\.\d+\.\d+ \(aidev_client;/)
+    const headers = new Headers(requestInit.headers)
+    expect(headers.get('user-agent')).toMatch(/^antigravity\/cli\/\d+\.\d+\.\d+ \(aidev_client;/)
+    expect(headers.get('authorization')).toBe('Bearer fake')
+    expect(headers.get('x-test')).toBe('preserved')
   })
 })

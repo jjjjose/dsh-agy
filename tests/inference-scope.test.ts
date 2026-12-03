@@ -7,13 +7,13 @@ describe('lazy call correlation', () => {
     async function* source() {
       try {
         await Promise.resolve()
-        yield inferenceScope.getStore()
+        yield inferenceScope.getStore()?.requestId
         await Promise.resolve()
-        yield inferenceScope.getStore()
-      } finally { closed.push(inferenceScope.getStore()!) }
+        yield inferenceScope.getStore()?.requestId
+      } finally { closed.push(inferenceScope.getStore()!.requestId) }
     }
-    const first = scopedStream('agent-a', source())
-    const second = scopedStream('agent-b', source())
+    const first = scopedStream({ requestId: 'agent-a' }, source())
+    const second = scopedStream({ requestId: 'agent-b' }, source())
     const initial = await Promise.all([first.next(), second.next()])
     expect(initial.map((next) => next.value)).toEqual(['agent-a', 'agent-b'])
     expect((await first.next()).value).toBe('agent-a')
